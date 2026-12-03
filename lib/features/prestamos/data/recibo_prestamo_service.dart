@@ -27,11 +27,12 @@ class ReciboPrestamoService {
       context,
       titulo: 'Recibo de Préstamo',
       nombreArchivo: 'recibo_prestamo_${p.numeroPrestamo}.pdf',
-      generar: () => _generar(p),
+      generar: () => generar(p),
     );
   }
 
-  static Future<Uint8List> _generar(PrestamoModel p) async {
+  @visibleForTesting
+  static Future<Uint8List> generar(PrestamoModel p) async {
     ClienteModel? cliente;
     if (p.clienteId.isNotEmpty) {
       final doc = await FirebaseFirestore.instance.collection('clientes').doc(p.clienteId).get();
@@ -49,45 +50,46 @@ class ReciboPrestamoService {
     // (misma causa probable de que RawBT "cargue" y nunca imprima).
     final pdf = pw.Document(version: PdfVersion.pdf_1_4);
     pdf.addPage(
-      // Medidas EXACTAS del sistema viejo: 189x756pt (5cm x 20cm), no
-      // las mismas que el recibo de abono (189x612pt) -- este recibo
-      // lleva mas contenido (telefono, direccion, firma) y nunca se
-      // recorto en la app original.
+      // Mismo formato que el recibo de abono (ver recibo_pago_service.dart):
+      // ancho imprimible real de la termica de 80mm y alto segun el
+      // contenido, para que llene el papel aunque RawBT no escale.
       pw.Page(
-        pageFormat: const PdfPageFormat(189, 776, marginAll: 15),
+        pageFormat: const PdfPageFormat(204, double.infinity,
+            marginTop: 32, marginBottom: 20, marginLeft: 6, marginRight: 6),
+        theme: pw.ThemeData(textAlign: pw.TextAlign.center),
         build: (context) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
             pw.Center(
               child: pw.Text('SIEG',
-                  style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                  style: pw.TextStyle(fontSize: 21, fontWeight: pw.FontWeight.bold)),
             ),
-            pw.Center(child: pw.Text('S. DE R.L. DE C.V.', style: const pw.TextStyle(fontSize: 9))),
+            pw.Center(child: pw.Text('S. DE R.L. DE C.V.', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.SizedBox(height: 4),
             if (p.numeroCobrador.isNotEmpty)
-              pw.Center(child: pw.Text(p.numeroCobrador, style: const pw.TextStyle(fontSize: 9))),
+              pw.Center(child: pw.Text(p.numeroCobrador, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.SizedBox(height: 4),
-            pw.Divider(thickness: 1),
+            pw.Divider(thickness: 1.5),
             if (p.lugar.isNotEmpty)
-              pw.Center(child: pw.Text(p.lugar, style: const pw.TextStyle(fontSize: 9))),
+              pw.Center(child: pw.Text(p.lugar, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.Center(
                 child: pw.Text('Prestamo N° ${p.numeroPrestamo}',
-                    style: const pw.TextStyle(fontSize: 9))),
+                    style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.Center(
                 child: pw.Text('Doc ${fechaCorta(fecha).replaceAll('/', '')}',
-                    style: const pw.TextStyle(fontSize: 9))),
+                    style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.SizedBox(height: 4),
-            pw.Center(child: pw.Text('Sr(a) ${p.cliente}', style: const pw.TextStyle(fontSize: 9))),
+            pw.Center(child: pw.Text('Sr(a) ${p.cliente}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.SizedBox(height: 6),
-            pw.Center(child: pw.Text('Prestamo', style: const pw.TextStyle(fontSize: 9))),
+            pw.Center(child: pw.Text('Prestamo', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.SizedBox(height: 2),
             pw.Center(
                 child: pw.Text(formatearLempiras(total),
-                    style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold))),
+                    style: pw.TextStyle(fontSize: 21, fontWeight: pw.FontWeight.bold))),
             pw.SizedBox(height: 4),
-            pw.Center(child: pw.Text('${p.cuotas} cuotas', style: const pw.TextStyle(fontSize: 9))),
+            pw.Center(child: pw.Text('${p.cuotas} cuotas', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
             pw.SizedBox(height: 6),
-            pw.Divider(thickness: 1),
+            pw.Divider(thickness: 1.5),
             _fila('Cuotas', '${p.cuotas}'),
             _fila('Fecha', fechaCorta(fecha)),
             _fila('Monto', formatearLempiras(p.monto)),
@@ -95,54 +97,54 @@ class ReciboPrestamoService {
             _fila('Interes', formatearLempiras(p.interes)),
             if (p.mora > 0) _fila('Mora', formatearLempiras(p.mora)),
             pw.SizedBox(height: 4),
-            pw.Divider(thickness: 1),
+            pw.Divider(thickness: 1.5),
             pw.SizedBox(height: 4),
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text('Total:', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Total:', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
                 pw.Text(formatearLempiras(total),
-                    style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+                    style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold)),
               ],
             ),
             pw.SizedBox(height: 8),
             if (proximo != null) ...[
-              pw.Center(child: pw.Text('Proximo:', style: const pw.TextStyle(fontSize: 9))),
-              pw.Center(child: pw.Text(fechaCorta(proximo), style: const pw.TextStyle(fontSize: 9))),
+              pw.Center(child: pw.Text('Proximo:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
+              pw.Center(child: pw.Text(fechaCorta(proximo), style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
               pw.SizedBox(height: 4),
             ],
             if (cliente != null && cliente.telefono.isNotEmpty) ...[
-              pw.Center(child: pw.Text('Tel:', style: const pw.TextStyle(fontSize: 9))),
-              pw.Center(child: pw.Text(cliente.telefono, style: const pw.TextStyle(fontSize: 9))),
+              pw.Center(child: pw.Text('Tel:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
+              pw.Center(child: pw.Text(cliente.telefono, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10.5))),
               pw.SizedBox(height: 4),
             ],
             if (cliente != null && cliente.direccionCasa.isNotEmpty) ...[
               pw.Center(
                   child: pw.Text(cliente.direccionCasa,
-                      textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 7))),
+                      textAlign: pw.TextAlign.center, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9))),
               pw.SizedBox(height: 6),
             ],
-            pw.Center(child: pw.Text('Consultas llamar:', style: const pw.TextStyle(fontSize: 7))),
+            pw.Center(child: pw.Text('Consultas llamar:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9))),
             if (p.numeroCobrador.isNotEmpty)
-              pw.Center(child: pw.Text('(${p.numeroCobrador})', style: const pw.TextStyle(fontSize: 7))),
+              pw.Center(child: pw.Text('(${p.numeroCobrador})', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9))),
             pw.SizedBox(height: 6),
-            pw.Divider(thickness: 1),
+            pw.Divider(thickness: 1.5),
             pw.SizedBox(height: 4),
-            pw.Center(child: pw.Text(fechaHoraConSegundos(ahora), style: const pw.TextStyle(fontSize: 7))),
+            pw.Center(child: pw.Text(fechaHoraConSegundos(ahora), style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9))),
             pw.SizedBox(height: 6),
             pw.Center(
                 child: pw.Text('CONSERVE ESTE RECIBO',
-                    style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold))),
+                    style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold))),
             // Espacio en blanco para que el cliente pueda firmar arriba
             // de la linea -- antes quedaba pegada, sin lugar para
             // firmar.
             pw.SizedBox(height: 28),
             pw.Padding(
               padding: const pw.EdgeInsets.symmetric(horizontal: 20),
-              child: pw.Divider(thickness: 1),
+              child: pw.Divider(thickness: 1.5),
             ),
             pw.SizedBox(height: 4),
-            pw.Center(child: pw.Text('Firma Cliente', style: const pw.TextStyle(fontSize: 7))),
+            pw.Center(child: pw.Text('Firma Cliente', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9))),
           ],
         ),
       ),
@@ -157,8 +159,8 @@ class ReciboPrestamoService {
       child: pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: [
-          pw.Text(label, style: const pw.TextStyle(fontSize: 8)),
-          pw.Text(valor, style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
+          pw.Text(label, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+          pw.Text(valor, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
         ],
       ),
     );
