@@ -75,6 +75,30 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
 
   bool get _esAdmin => Roles.esAdminOEquivalente(ref.read(authProvider).usuario?.rol);
   bool get _esModoSolicitud => widget.modoSolicitud || !_esAdmin;
+  bool get _puedeSinInteres => _esAdmin && !_esModoSolicitud;
+
+  bool get _sinInteres {
+    if (!_puedeSinInteres) return false;
+    final ctrl = _usarInteresMensual ? _interesMensualCtrl : _interesTotalCtrl;
+    final t = ctrl.text.trim();
+    return t.isNotEmpty && (double.tryParse(t) ?? -1) == 0;
+  }
+
+  void _marcarSinInteres(bool marcar) {
+    setState(() {
+      if (marcar) {
+        _interesMensualCtrl.text = '0';
+        _interesTotalCtrl.text = '0';
+        _ultimaTasaSugerida = null;
+      } else {
+        final sugerida = _evaluacion?.tasaVigentePct;
+        _interesMensualCtrl.text = sugerida != null ? _fmtPct(sugerida) : '';
+        _interesTotalCtrl.text = '';
+        _ultimaTasaSugerida = sugerida;
+        _usarInteresMensual = true;
+      }
+    });
+  }
 
   Future<void> _seleccionarCliente(ClienteModel? c) async {
     setState(() {
@@ -201,6 +225,7 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
   }
 
   void _sugerirTasa(EvaluacionCredito e, {bool forzar = false}) {
+    if (_sinInteres) return;
     final actual = _interesMensualCtrl.text.trim();
     final sinTocar = actual.isEmpty ||
         (_ultimaTasaSugerida != null && actual == _fmtPct(_ultimaTasaSugerida!));
@@ -221,6 +246,7 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
   }
 
   bool get _tasaCapturada {
+    if (_sinInteres) return true;
     if (_usarInteresMensual) return _interesMensualCtrl.text.trim().isNotEmpty;
     final monto = double.tryParse(_montoCtrl.text) ?? 0;
     final cuotas = int.tryParse(_cuotasCtrl.text) ?? 0;
@@ -253,7 +279,7 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
       totalAPagar: _totalActual,
       interesMensualPct: _tasaCapturada ? _tasaEfectivaPct : 100,
       prestamoActivoExterno: _prestamoActivoExterno,
-    );
+    ).where((v) => !(_sinInteres && v.tipo == TipoViolacion.tasaInferior)).toList();
   }
 
   String? get _errorMonto {
@@ -267,7 +293,7 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
 
   String? get _errorTasa {
     final e = _evaluacion;
-    if (e == null || _autorizacionEspecial || !_tasaCapturada) return null;
+    if (e == null || _autorizacionEspecial || !_tasaCapturada || _sinInteres) return null;
     final min = e.tasaMinimaPct;
     if (min == null || _tasaEfectivaPct >= min - 0.0001) return null;
     return e.esPreferencial
@@ -280,10 +306,12 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
     if (_clienteSeleccionado == null) f.add('elegir el cliente');
     if ((double.tryParse(_montoCtrl.text) ?? 0) <= 0) f.add('el monto del préstamo');
     if ((int.tryParse(_cuotasCtrl.text) ?? 0) <= 0) f.add('el número de cuotas');
-    if (_usarInteresMensual) {
-      if ((double.tryParse(_interesMensualCtrl.text) ?? 0) <= 0) f.add('el porcentaje mensual');
-    } else if ((double.tryParse(_interesTotalCtrl.text) ?? 0) <= 0) {
-      f.add('el interés total');
+    if (!_sinInteres) {
+      if (_usarInteresMensual) {
+        if ((double.tryParse(_interesMensualCtrl.text) ?? 0) <= 0) f.add('el porcentaje mensual');
+      } else if ((double.tryParse(_interesTotalCtrl.text) ?? 0) <= 0) {
+        f.add('el interés total');
+      }
     }
     return f;
   }
@@ -541,12 +569,13 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
         externoFresco = _prestamoActivoExterno;
       }
 
+      final sinInteres = _sinInteres;
       final violaciones = validarNuevoPrestamo(
         evaluacion: evalFresca,
         totalAPagar: calculo.totalAPagar,
         interesMensualPct: _tasaEfectivaPct,
         prestamoActivoExterno: externoFresco,
-      );
+      ).where((v) => !(sinInteres && v.tipo == TipoViolacion.tasaInferior)).toList();
 
       if (violaciones.isEmpty && mounted) {
         setState(() => _autorizacionEspecial = false);
@@ -640,7 +669,9 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
         'monto': monto,
         'interes': calculo.interesCalculado,
         'interesMensual': _usarInteresMensual ? (double.tryParse(_interesMensualCtrl.text) ?? 0) : 0.0,
-        'tipoTasa': !_usarInteresMensual
+        'tipoTasa': sinInteres
+            ? 'sin_interes'
+            : !_usarInteresMensual
             ? ''
             : ((double.tryParse(_interesMensualCtrl.text) ?? 0) < tasaGeneralPct ? 'preferencial' : 'general'),
         'interesTotal': calculo.interesCalculado,
@@ -673,7 +704,18 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
         'diasEfectivos': diasEfectivos,
         'saldo': calculo.totalAPagar,
         'eliminado': false,
+        if (sinInteres) 'sinInteres': true,
       });
+
+      if (sinInteres) {
+        BitacoraRepository().registrar(
+          accion: 'prestamo_sin_interes',
+          entidadTipo: 'prestamo',
+          descripcion: '${_clienteSeleccionado!.nombre}: préstamo N° $numeroPrestamo sin interés, solo capital ${formatearLempiras(monto)}',
+          usuarioUid: usuario.uid,
+          usuarioNombre: usuario.nombre,
+        );
+      }
 
       _reglas.evaluarDespuesDe(_clienteSeleccionado!.id, origen: 'prestamo', usuario: usuario.nombre);
 
@@ -872,8 +914,36 @@ class _CrearPrestamoScreenState extends ConsumerState<CrearPrestamoScreen> {
                       ButtonSegment(value: false, label: Text('Total fijo')),
                     ],
                     selected: {_usarInteresMensual},
-                    onSelectionChanged: (s) => setState(() => _usarInteresMensual = s.first),
+                    onSelectionChanged: (s) => setState(() {
+                      final antes = _sinInteres;
+                      _usarInteresMensual = s.first;
+                      if (antes) {
+                        _interesMensualCtrl.text = '0';
+                        _interesTotalCtrl.text = '0';
+                      }
+                    }),
                   ),
+                  if (_puedeSinInteres) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: _sinInteres ? CEColors.success.withValues(alpha: 0.08) : null,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: _sinInteres ? CEColors.success.withValues(alpha: 0.6) : CEColors.border),
+                      ),
+                      child: CheckboxListTile(
+                        value: _sinInteres,
+                        onChanged: (v) => _marcarSinInteres(v ?? false),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        dense: true,
+                        title: const Text('Sin interés, solo capital',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: const Text('El cliente paga únicamente el monto prestado.',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   if (_usarInteresMensual)
                     TextFormField(

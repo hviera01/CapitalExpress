@@ -149,6 +149,6 @@ ResultadoCalculoPrestamo calcularInteresYCuota({
   return ResultadoCalculoPrestamo(
     interesCalculado: 0,
     totalAPagar: monto,
-    cuotaEstimada: monto / cuotasSeguras,
+    cuotaEstimada: cuotas > 0 ? (monto / cuotasSeguras).roundToDouble() : 0,
   );
 }

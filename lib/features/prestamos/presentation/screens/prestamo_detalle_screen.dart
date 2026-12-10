@@ -430,6 +430,14 @@ class _PrestamoDetalleScreenState extends ConsumerState<PrestamoDetalleScreen> {
                       ),
                     ),
                   ),
+                if (p.interes <= 0)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 6),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: EtiquetaCreditoChip(texto: 'SIN INTERÉS · SOLO CAPITAL', color: CEColors.success),
+                    ),
+                  ),
                 _filaFinanciera('Interés total', formatearLempiras(p.interes)),
                 _filaFinanciera('Total a pagar', formatearLempiras(p.totalPagar)),
                 _filaFinanciera('Monto pagado', formatearLempiras(p.montoPagado),
