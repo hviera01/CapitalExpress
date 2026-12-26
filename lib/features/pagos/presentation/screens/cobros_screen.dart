@@ -11,6 +11,7 @@ import '../../../../core/services/cloud_functions_http.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/contacto_utils.dart';
 import '../../../../core/utils/currency_utils.dart';
+import '../../../../core/utils/moras_calculos.dart';
 import '../../../../core/utils/firestore_parse.dart';
 import '../../../../core/utils/normalizar_texto.dart';
 import '../../../../core/models/pago_model.dart';
@@ -466,14 +467,28 @@ class _CobrosScreenState extends ConsumerState<CobrosScreen> {
     );
 
     if (confirmado != true) return;
-    final monto = double.tryParse(montoCtrl.text) ?? moraSugerida;
+    final monto = double.tryParse(montoCtrl.text.trim());
+    final error = validarMontoMora(monto, totalPagarOriginal);
+    if (error != null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      }
+      return;
+    }
     final usuario = ref.read(authProvider).usuario!;
-    await ref.read(prestamoRepositoryProvider).aplicarMora(
-          p.prestamoId,
-          monto: monto,
-          aplicadaPor: usuario.nombre,
-          saldoActual: p.saldo,
-        );
+    try {
+      await ref.read(prestamoRepositoryProvider).aplicarMora(
+            p.prestamoId,
+            monto: monto!,
+            aplicadaPor: usuario.nombre,
+          );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('No se pudo aplicar la mora: $e')));
+      }
+      return;
+    }
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Mora aplicada: ${formatearLempiras(monto)}')));

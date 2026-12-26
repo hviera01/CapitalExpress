@@ -260,6 +260,8 @@ class PagoRepository {
       throw Exception('Este préstamo ya está saldado -- no se puede registrar otro pago.');
     }
 
+    if (actual.exists) prestamo = PrestamoModel.fromDoc(actual);
+
     final pagosPrevios = await obtenerPorPrestamo(prestamo.prestamoId);
     final distribucion = distribuirPagoConMoraYCascada(
       prestamo: prestamo,

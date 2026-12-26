@@ -5,12 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/roles.dart';
 import '../../../../core/models/prestamo_model.dart';
 import '../../../../core/utils/currency_utils.dart';
+import '../../../../core/utils/moras_calculos.dart';
 import '../../../../core/utils/prestamo_calculos.dart';
 import '../../../../core/utils/uppercase_text_formatter.dart';
 import '../../../../core/widgets/ce_scaffold.dart';
 import '../../../../core/widgets/ce_section_card.dart';
 import '../../../../core/widgets/exito_transaccion_overlay.dart';
 import '../../../auth/providers/auth_provider.dart';
+import '../../../pagos/providers/pagos_provider.dart';
 import '../../../solicitudes/providers/solicitud_edicion_provider.dart';
 import '../../providers/prestamos_provider.dart';
 
@@ -268,8 +270,23 @@ class _EditarPrestamoScreenState extends ConsumerState<EditarPrestamoScreen> {
     setState(() => _guardando = true);
     try {
       final usuario = ref.read(authProvider).usuario!;
-      final nuevoSaldo = (nuevoTotalPagar - p.montoPagado).clamp(0.0, double.infinity);
-      await ref.read(prestamoRepositoryProvider).actualizar(
+      final repositorio = ref.read(prestamoRepositoryProvider);
+      final actual = await repositorio.obtenerPorId(widget.prestamoId) ?? p;
+      final pagos = await ref.read(pagoRepositoryProvider).obtenerPorPrestamo(widget.prestamoId);
+      final moraPagada = pagos.fold<double>(0, (a, x) => a + x.mora);
+      final nuevoSaldo = _estado == 'reestructurado'
+          ? actual.saldo
+          : calcularSaldoConMora(
+              totalPagar: nuevoTotalPagar,
+              cuotasPagadas: cuotasPagadasDe(
+                actual,
+                cuotasPagadas: pagos.fold<double>(0, (a, x) => a + x.monto),
+                moraPagada: moraPagada,
+              ),
+              mora: actual.mora,
+              moraPagada: moraPagada,
+            );
+      await repositorio.actualizar(
         widget.prestamoId,
         {
           'lugar': _lugarCtrl.text.trim(),

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/models/prestamo_model.dart';
 import '../../../core/utils/firestore_rapido.dart';
+import '../../../core/utils/moras_calculos.dart';
 import '../../../core/utils/normalizar_texto.dart';
 import '../../bitacora/data/bitacora_repository.dart';
 
@@ -365,93 +366,105 @@ class PrestamoRepository {
     return corregidos;
   }
 
-  /// Aplica una mora al prestamo -- misma logica que DialogoAplicarMora
-  /// en NotificacionesScreen.kt: incrementa saldo y mora, registra en
-  /// morasAplicadas/morasIndividuales, y marca el prestamo en "mora".
+  Future<({double cuotas, double mora})> _totalesPagados(String prestamoId) async {
+    final snap = await _db
+        .collection('pagos')
+        .where('prestamoId', isEqualTo: prestamoId)
+        .get(const GetOptions(source: Source.server));
+    var cuotas = 0.0;
+    var mora = 0.0;
+    for (final pago in snap.docs) {
+      cuotas += (pago.data()['monto'] as num?)?.toDouble() ?? 0.0;
+      mora += (pago.data()['mora'] as num?)?.toDouble() ?? 0.0;
+    }
+    return (cuotas: cuotas, mora: mora);
+  }
+
+  Future<void> _cambiarMora(
+    String id,
+    ResultadoMora Function(PrestamoModel p, double cuotasPagadas, double moraPagada, Timestamp ahora)
+        calcular, {
+    Map<String, dynamic> Function(Timestamp ahora)? extra,
+  }) async {
+    final pagado = await _totalesPagados(id);
+    final ahora = Timestamp.now();
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(_col.doc(id));
+      if (!snap.exists) throw Exception('Préstamo no encontrado');
+      final p = PrestamoModel.fromDoc(snap);
+      final r = calcular(p, pagado.cuotas, pagado.mora, ahora);
+      final saldado = r.estado == 'saldado';
+      tx.update(_col.doc(id), {
+        'mora': r.mora,
+        'saldo': r.saldo,
+        'estado': r.estado,
+        'morasIndividuales': r.moras.map((m) => m.toMap()).toList(),
+        'fechaUltimaActualizacion': ahora,
+        if (saldado && p.estado != 'saldado') ...{
+          'fechaSaldado': ahora,
+          'fechaCancelacion': ahora,
+        },
+        if (!saldado) ...{
+          'fechaSaldado': FieldValue.delete(),
+          'fechaCancelacion': FieldValue.delete(),
+        },
+        ...?extra?.call(ahora),
+      });
+    });
+  }
+
   Future<void> aplicarMora(
     String id, {
     required double monto,
     required String aplicadaPor,
-    required double saldoActual,
   }) async {
-    final ahora = Timestamp.now();
-    await _col.doc(id).update({
-      'saldo': saldoActual + monto,
-      'mora': FieldValue.increment(monto),
-      'morasAplicadas': FieldValue.arrayUnion(['${aplicadaPor}_${ahora.millisecondsSinceEpoch}']),
-      'morasIndividuales': FieldValue.arrayUnion([
-        {
-          'id': ahora.millisecondsSinceEpoch.toString(),
-          'monto': monto,
-          'fechaAplicada': ahora,
-          'aplicadaPor': aplicadaPor,
-          'sintetica': false,
-        }
-      ]),
-      'estado': 'mora',
-      'fechaUltimaActualizacion': ahora,
-      'fechaUltimaMora': ahora,
-    });
+    await _cambiarMora(
+      id,
+      (p, cuotas, mora, ahora) => calcularAplicarMora(
+        p,
+        nueva: MoraIndividual(
+          id: ahora.millisecondsSinceEpoch.toString(),
+          monto: monto,
+          fechaAplicada: ahora,
+          aplicadaPor: aplicadaPor,
+        ),
+        cuotasPagadas: cuotas,
+        moraPagada: mora,
+      ),
+      extra: (ahora) => {
+        'morasAplicadas': FieldValue.arrayUnion(['${aplicadaPor}_${ahora.millisecondsSinceEpoch}']),
+        'fechaUltimaMora': ahora,
+      },
+    );
   }
 
-  /// Cancela la mora activa del prestamo -- misma logica que el dialogo
-  /// "Cancelar mora" en CuotasPrestamoScreen.kt: recalcula el saldo
-  /// SIN mora (totalPagar - cuotas ya pagadas, la mora nunca fue parte
-  /// de totalPagar) y deja el campo `mora` en lo que ya se pago de mora
-  /// historicamente (para que la mora pendiente quede en 0, sin perder
-  /// el registro de lo ya cobrado). Quita la ULTIMA entrada de
-  /// `morasAplicadas` (no borra `morasIndividuales`, esas quedan como
-  /// historial -- igual que el sistema viejo).
-  Future<void> cancelarMora(String id) async {
-    final snap = await _col.doc(id).get();
-    final moraGuardada = (snap.data()?['mora'] as num?)?.toDouble() ?? 0.0;
-    if (moraGuardada <= 0.0) {
-      throw Exception('No hay mora activa');
-    }
-
-    final pagosSnap = await _db.collection('pagos').where('prestamoId', isEqualTo: id).get();
-    var totalCuotasPagadas = 0.0;
-    var totalMoraPagada = 0.0;
-    for (final pago in pagosSnap.docs) {
-      totalCuotasPagadas += (pago.data()['monto'] as num?)?.toDouble() ?? 0.0;
-      totalMoraPagada += (pago.data()['mora'] as num?)?.toDouble() ?? 0.0;
-    }
-
-    final totalPagarBase = (snap.data()?['totalPagar'] as num?)?.toDouble() ?? 0.0;
-    final nuevoSaldo = (totalPagarBase - totalCuotasPagadas).clamp(0.0, double.infinity);
-
-    final morasAplicadasActual =
-        (snap.data()?['morasAplicadas'] as List?)?.cast<String>() ?? const [];
-    final morasActualizadas =
-        morasAplicadasActual.isNotEmpty ? morasAplicadasActual.sublist(0, morasAplicadasActual.length - 1) : const <String>[];
-
-    final nuevoEstado = nuevoSaldo <= 0.01 ? 'saldado' : 'activo';
-    final ahora = Timestamp.now();
-
-    final actualizacion = <String, dynamic>{
-      'mora': totalMoraPagada,
-      'saldo': nuevoSaldo,
-      'morasAplicadas': morasActualizadas,
-      'estado': nuevoEstado,
-      'fechaUltimaActualizacion': ahora,
-      'fechaUltimaMora': FieldValue.delete(),
-    };
-    if (nuevoEstado == 'saldado') {
-      actualizacion['fechaSaldado'] = ahora;
-      actualizacion['fechaCancelacion'] = ahora;
-    }
-    if (morasActualizadas.isEmpty) {
-      actualizacion['saldoOriginal'] = FieldValue.delete();
-    }
-    await _col.doc(id).update(actualizacion);
+  Future<void> cancelarMora(
+    String id, {
+    required String usuarioUid,
+    required String usuarioNombre,
+    String descripcionPrestamo = '',
+  }) async {
+    await _cambiarMora(
+      id,
+      (p, cuotas, mora, ahora) => calcularCancelarMoraPendiente(
+        p,
+        cuotasPagadas: cuotas,
+        moraPagada: mora,
+        ahora: ahora,
+        canceladaPor: usuarioNombre,
+      ),
+      extra: (_) => {'fechaUltimaMora': FieldValue.delete()},
+    );
+    BitacoraRepository().registrar(
+      accion: 'cancelar_mora',
+      entidadTipo: 'prestamo',
+      descripcion:
+          '${descripcionPrestamo.isNotEmpty ? descripcionPrestamo : 'Préstamo (ID: $id)'} - toda la mora pendiente',
+      usuarioUid: usuarioUid,
+      usuarioNombre: usuarioNombre,
+    );
   }
 
-  /// Cancela UNA mora puntual (no toda la mora pendiente, a diferencia
-  /// de [cancelarMora]) -- para cuando una mora especifica se aplico
-  /// por equivocacion. Reduce el saldo y la mora acumulada por
-  /// exactamente el monto de esa mora, y la deja marcada como
-  /// cancelada en `morasIndividuales` (con quien y cuando) en vez de
-  /// borrarla, para que quede el historial completo.
   Future<void> cancelarMoraIndividual(
     String id,
     String moraId, {
@@ -459,41 +472,19 @@ class PrestamoRepository {
     required String usuarioNombre,
     String descripcionPrestamo = '',
   }) async {
-    final snap = await _col.doc(id).get();
-    final data = snap.data();
-    if (data == null) throw Exception('Préstamo no encontrado');
-
-    final morasRaw = (data['morasIndividuales'] as List?) ?? const [];
-    final moras = morasRaw
-        .map((m) => MoraIndividual.fromMap(Map<String, dynamic>.from(m as Map)))
-        .toList();
-    final indice = moras.indexWhere((m) => m.id == moraId);
-    if (indice == -1) throw Exception('Esa mora ya no existe');
-    if (moras[indice].cancelada) throw Exception('Esa mora ya estaba cancelada');
-
-    final ahora = Timestamp.now();
-    final montoMora = moras[indice].monto;
-    moras[indice] = moras[indice].copyWith(
-      cancelada: true,
-      fechaCancelada: ahora,
-      canceladaPor: usuarioNombre,
-    );
-
-    final moraActual = (data['mora'] as num?)?.toDouble() ?? 0.0;
-    final saldoActual = (data['saldo'] as num?)?.toDouble() ?? 0.0;
-    final nuevaMora = (moraActual - montoMora).clamp(0.0, double.infinity);
-    final nuevoSaldo = (saldoActual - montoMora).clamp(0.0, double.infinity);
-    final quedaMoraActiva = moras.any((m) => !m.cancelada);
-    final nuevoEstado = nuevoSaldo <= 0.01 ? 'saldado' : (quedaMoraActiva ? 'mora' : 'activo');
-
-    await _col.doc(id).update({
-      'morasIndividuales': moras.map((m) => m.toMap()).toList(),
-      'mora': nuevaMora,
-      'saldo': nuevoSaldo,
-      'estado': nuevoEstado,
-      'fechaUltimaActualizacion': ahora,
+    var montoMora = 0.0;
+    await _cambiarMora(id, (p, cuotas, mora, ahora) {
+      final r = calcularCancelarMoraIndividual(
+        p,
+        moraId,
+        cuotasPagadas: cuotas,
+        moraPagada: mora,
+        ahora: ahora,
+        canceladaPor: usuarioNombre,
+      );
+      montoMora = r.moras.firstWhere((m) => m.id == moraId).monto;
+      return r;
     });
-
     BitacoraRepository().registrar(
       accion: 'cancelar_mora',
       entidadTipo: 'prestamo',

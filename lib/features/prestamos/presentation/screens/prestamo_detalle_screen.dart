@@ -65,14 +65,14 @@ class _PrestamoDetalleScreenState extends ConsumerState<PrestamoDetalleScreen> {
     ReciboPrestamoService.mostrarVistaPrevia(context, p);
   }
 
-  Future<void> _cancelarMora(BuildContext context, double moraActual) async {
+  Future<void> _cancelarMora(BuildContext context, PrestamoModel p) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Cancelar mora'),
         content: Text(
-          'Se eliminará la mora de ${formatearLempiras(moraActual)} del saldo pendiente. '
-          'El saldo volverá a su valor sin mora. Esta acción no se puede deshacer.',
+          'Se quitará toda la mora pendiente del préstamo y sus moras sin pagar quedarán '
+          'canceladas en la lista. Esta acción no se puede deshacer.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Volver')),
@@ -86,7 +86,13 @@ class _PrestamoDetalleScreenState extends ConsumerState<PrestamoDetalleScreen> {
     if (ok != true) return;
 
     try {
-      await ref.read(prestamoRepositoryProvider).cancelarMora(widget.prestamoId);
+      final usuario = ref.read(authProvider).usuario!;
+      await ref.read(prestamoRepositoryProvider).cancelarMora(
+            widget.prestamoId,
+            usuarioUid: usuario.uid,
+            usuarioNombre: usuario.nombre,
+            descripcionPrestamo: 'N° ${p.numeroPrestamo} - ${p.cliente}',
+          );
       if (context.mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Mora cancelada')));
@@ -457,7 +463,7 @@ class _PrestamoDetalleScreenState extends ConsumerState<PrestamoDetalleScreen> {
                         foregroundColor: CEColors.danger,
                         side: const BorderSide(color: CEColors.danger),
                       ),
-                      onPressed: () => _cancelarMora(context, p.mora),
+                      onPressed: () => _cancelarMora(context, p),
                       icon: const Icon(Icons.cancel_outlined),
                       label: const Text('Cancelar Mora'),
                     ),
