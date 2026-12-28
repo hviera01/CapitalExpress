@@ -14,10 +14,10 @@ if (-not $jdk) { throw 'No se encontro Java. Instala Android Studio o define JAV
 $env:JAVA_HOME = $jdk
 
 $llave = "$env:USERPROFILE\.android\debug.keystore"
-if (-not (Test-Path $llave)) { throw 'Esta PC no tiene la llave de Sieg.' }
+if (-not (Test-Path $llave)) { throw 'Esta PC no tiene la llave de Sieg. Instalala desde el repo privado hviera01/llaves-apk.' }
 $linea = & "$jdk\bin\keytool.exe" '-J-Duser.language=en' -list -v -keystore $llave -storepass android | Select-String 'SHA256:' | Select-Object -First 1
 $actual = ("$linea" -replace '.*SHA256:', '' -replace '[:\s]', '').ToLower()
-if ($actual -ne $huella) { throw 'Esta PC no tiene la llave de Sieg. No se compilo ni se publico nada.' }
+if ($actual -ne $huella) { throw 'Esta PC no tiene la llave de Sieg. No se compilo ni se publico nada. Instalala desde el repo privado hviera01/llaves-apk.' }
 Write-Host 'Llave correcta.'
 
 if (git status --porcelain --untracked-files=no) { throw 'Hay cambios sin guardar en esta carpeta. Guardalos antes de publicar.' }
